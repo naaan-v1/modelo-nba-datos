@@ -3,63 +3,54 @@ import time
 import requests
 import pandas as pd
 from datetime import datetime
-from nba_api.stats.endpoints import leaguedashteamstats, playergamelogs
 
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "")
 
 HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    'Accept': 'application/json, text/plain, */*',
-    'Accept-Language': 'en-US,en;q=0.9',
-    'Referer': 'https://nba.com',
-    'Origin': 'https://nba.com',
-    'Connection': 'keep-alive'
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
 }
 
 def descargar_stats_nba():
-    print("1. Descargando estadísticas de equipos (Temporada 2026-27)...")
-    teams_season = leaguedashteamstats.LeagueDashTeamStats(
-        season='2026-27',
-        measure_type_detailed_defense='Advanced',
-        headers=HEADERS,
-        timeout=40
-    ).get_data_frames()[0]
-    cols_team = ['TEAM_NAME', 'GP', 'W', 'L', 'OFF_RATING', 'DEF_RATING', 'NET_RATING', 'PACE']
-    teams_season[cols_team].to_csv('nba_equipos_temporada.csv', index=False)
-    time.sleep(2)
+    print("1. Descargando estadísticas avanzadas de equipos (Basketball-Reference 2026-27)...")
+    url_teams = "https://basketball-reference.com"
+    resp_t = requests.get(url_teams, headers=HEADERS, timeout=30)
+    tablas_t = pd.read_html(resp_t.text)
+    
+    # Buscar la tabla de estadísticas avanzadas (tiene ORtg, DRtg, Pace)
+    df_adv = None
+    for t in tablas_t:
+        if isinstance(t.columns, pd.MultiIndex):
+            t.columns = [col[1] for col in t.columns]
+        if 'ORtg' in t.columns and 'DRtg' in t.columns and 'Pace' in t.columns:
+            df_adv = t.copy()
+            break
+            
+    if df_adv is not None:
+        df_adv = df_adv[df_adv['Team'] != 'League Average'].dropna(subset=['Team'])
+        df_adv['Team'] = df_adv['Team'].str.replace('*', '', regex=False).str.strip()
+        cols_keep = [c for c in ['Team', 'W', 'L', 'ORtg', 'DRtg', 'NRtg', 'Pace'] if c in df_adv.columns]
+        df_adv[cols_keep].to_csv('nba_equipos_temporada.csv', index=False)
+        print(" -> Equipos guardados correctamente.")
 
-    print("2. Descargando estadísticas de equipos (Últimos 10 partidos)...")
-    teams_l10 = leaguedashteamstats.LeagueDashTeamStats(
-        season='2026-27',
-        measure_type_detailed_defense='Advanced',
-        last_n_games=10,
-        headers=HEADERS,
-        timeout=40
-    ).get_data_frames()[0]
-    teams_l10[cols_team].to_csv('nba_equipos_L10.csv', index=False)
-    time.sleep(2)
+    time.sleep(3)
 
-    print("3. Descargando registros de jugadores (Últimos 15 partidos)...")
-    players_logs = playergamelogs.PlayerGameLogs(
-        season_nullable='2026-27',
-        last_n_games_nullable=15,
-        headers=HEADERS,
-        timeout=40
-    ).get_data_frames()[0]
-    cols_player = [
-        'PLAYER_NAME', 'TEAM_ABBREVIATION', 'GAME_DATE', 'MATCHUP', 'MIN',
-        'PTS', 'REB', 'AST', 'FG3M', 'FG3A', 'FGA', 'FTA', 'PLUS_MINUS'
-    ]
-    players_logs[cols_player].to_csv('nba_jugadores_L15.csv', index=False)
+    print("2. Descargando estadísticas de jugadores por partido (Basketball-Reference 2026-27)...")
+    url_players = "https://basketball-reference.com"
+    resp_p = requests.get(url_players, headers=HEADERS, timeout=30)
+    df_players = pd.read_html(resp_p.text)[0]
+    df_players = df_players[df_players['Player'] != 'Player'].drop_duplicates(subset=['Player'], keep='first')
+    cols_p = [c for c in ['Player', 'Team', 'Pos', 'G', 'MP', 'PTS', 'TRB', 'AST', '3P', '3PA', 'FGA', 'FTA'] if c in df_players.columns]
+    df_players[cols_p].to_csv('nba_jugadores_temporada.csv', index=False)
+    print(" -> Jugadores guardados correctamente.")
 
 def descargar_cuotas_bet365():
     if not ODDS_API_KEY:
         print("Falta ODDS_API_KEY. Saltando descarga de cuotas.")
         return
 
-    print("4. Descargando cuotas de partidos (Bet365 y Pinnacle)...")
+    print("3. Descargando cuotas de partidos (Bet365 y Pinnacle)...")
     url_partidos = f"https://the-odds-api.com{ODDS_API_KEY}&regions=eu,uk&markets=h2h,spreads,totals&bookmakers=bet365,pinnacle"
-    resp = requests.get(url_partidos).json()
+    resp = requests.get(url_partidos, timeout=30).json()
     
     filas_partidos = []
     eventos_ids = []
@@ -82,13 +73,13 @@ def descargar_cuotas_bet365():
                         })
     pd.DataFrame(filas_partidos).to_csv('cuotas_partidos_hoy.csv', index=False)
 
-    print("5. Descargando Player Props de Bet365...")
+    print("4. Descargando Player Props de Bet365...")
     filas_props = []
     mercados_props = "player_points,player_rebounds,player_assists,player_threes"
     
     for event_id, nombre_partido in eventos_ids[:10]:
         url_props = f"https://the-odds-api.com{event_id}/odds?apiKey={ODDS_API_KEY}&regions=eu,uk&markets={mercados_props}&bookmakers=bet365"
-        r_prop = requests.get(url_props).json()
+        r_prop = requests.get(url_props, timeout=30).json()
         for bookie in r_prop.get('bookmakers', []):
             for market in bookie.get('markets', []):
                 for outcome in market.get('outcomes', []):
