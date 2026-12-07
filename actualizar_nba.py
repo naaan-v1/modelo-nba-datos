@@ -5,17 +5,19 @@ import pandas as pd
 from datetime import datetime
 
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
+HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 def descargar_datos_espn():
     print("1. Descargando clasificación y estadísticas NBA desde ESPN...")
     equipos = []
     try:
         url = "https://espn.com"
-        resp = requests.get(url, timeout=20).json()
+        resp = requests.get(url, headers=HEADERS, timeout=20).json()
         for conf in resp.get('children', []):
-            for entry in conf.get('standings', {}).get('entries', []):
-                team_name = entry['team']['displayName']
-                stats = {s['name']: s['displayValue'] for s in entry.get('stats', [])}
+            entries = conf.get('standings', {}).get('entries', [])
+            for entry in entries:
+                team_name = entry.get('team', {}).get('displayName', '')
+                stats = {s['name']: s.get('displayValue', '') for s in entry.get('stats', [])}
                 equipos.append({
                     'Equipo': team_name,
                     'Victorias': stats.get('wins', ''),
@@ -28,16 +30,17 @@ def descargar_datos_espn():
                     'Ultimos_10': stats.get('Last Ten Games', '')
                 })
     except Exception as e:
-        print(f"Error en ESPN Standings: {e}")
+        print(f"Error ESPN Standings: {e}")
 
-    pd.DataFrame(equipos).to_csv('nba_equipos_temporada.csv', index=False)
-    print(f" -> nba_equipos_temporada.csv creado con {len(equipos)} filas.")
+    df_eq = pd.DataFrame(equipos)
+    df_eq.to_csv('nba_equipos_temporada.csv', index=False)
+    print(f" -> nba_equipos_temporada.csv guardado: {len(df_eq)} filas.")
 
     print("2. Descargando lesiones oficiales desde ESPN...")
     lesiones = []
     try:
         url_inj = "https://espn.com"
-        resp_inj = requests.get(url_inj, timeout=20).json()
+        resp_inj = requests.get(url_inj, headers=HEADERS, timeout=20).json()
         for team_block in resp_inj.get('injuries', []):
             equipo = team_block.get('displayName', '')
             for item in team_block.get('injuries', []):
@@ -50,25 +53,27 @@ def descargar_datos_espn():
                     'Detalle': item.get('shortComment', '')
                 })
     except Exception as e:
-        print(f"Error en ESPN Injuries: {e}")
+        print(f"Error ESPN Injuries: {e}")
 
-    pd.DataFrame(lesiones).to_csv('nba_lesiones_hoy.csv', index=False)
-    print(f" -> nba_lesiones_hoy.csv creado con {len(lesiones)} filas.")
+    df_inj = pd.DataFrame(lesiones)
+    df_inj.to_csv('nba_lesiones_hoy.csv', index=False)
+    print(f" -> nba_lesiones_hoy.csv guardado: {len(df_inj)} filas.")
 
-def descargar_cuotas_bet365():
+def descargar_cuotas():
     filas_partidos = []
     filas_props = []
 
     if not ODDS_API_KEY:
-        print("AVISO: No se encontró ODDS_API_KEY en Secrets.")
+        print("ERROR: No se encontró ODDS_API_KEY.")
     else:
-        print("3. Descargando cuotas de partidos (Bet365 y Pinnacle)...")
+        print("3. Descargando cuotas de partidos (todas las casas EU/US)...")
         try:
-            url_partidos = f"https://the-odds-api.com{ODDS_API_KEY}&regions=eu,uk&markets=h2h,spreads,totals&bookmakers=bet365,pinnacle"
+            url_partidos = f"https://the-odds-api.com{ODDS_API_KEY}&regions=eu,us&markets=h2h,spreads,totals&oddsFormat=decimal"
             resp = requests.get(url_partidos, timeout=25).json()
             eventos_ids = []
 
             if isinstance(resp, list):
+                print(f" -> Partidos encontrados en API: {len(resp)}")
                 for evento in resp:
                     partido_str = f"{evento['away_team']} @ {evento['home_team']}"
                     eventos_ids.append((evento['id'], partido_str))
@@ -87,10 +92,10 @@ def descargar_cuotas_bet365():
             else:
                 print("Respuesta API cuotas:", resp)
 
-            print("4. Descargando Player Props de Bet365...")
+            print("4. Descargando Player Props...")
             mercados_props = "player_points,player_rebounds,player_assists,player_threes"
-            for event_id, nombre_partido in eventos_ids[:10]:
-                url_props = f"https://the-odds-api.com{event_id}/odds?apiKey={ODDS_API_KEY}&regions=eu,uk&markets={mercados_props}&bookmakers=bet365"
+            for event_id, nombre_partido in eventos_ids[:8]:
+                url_props = f"https://the-odds-api.com{event_id}/odds?apiKey={ODDS_API_KEY}&regions=eu,us&markets={mercados_props}&oddsFormat=decimal"
                 r_prop = requests.get(url_props, timeout=20).json()
                 for bookie in r_prop.get('bookmakers', []):
                     for market in bookie.get('markets', []):
@@ -106,17 +111,19 @@ def descargar_cuotas_bet365():
                             })
                 time.sleep(0.4)
         except Exception as e:
-            print(f"Error en The Odds API: {e}")
+            print(f"Error The Odds API: {e}")
 
-    pd.DataFrame(filas_partidos).to_csv('cuotas_partidos_hoy.csv', index=False)
-    print(f" -> cuotas_partidos_hoy.csv creado con {len(filas_partidos)} filas.")
+    df_part = pd.DataFrame(filas_partidos)
+    df_part.to_csv('cuotas_partidos_hoy.csv', index=False)
+    print(f" -> cuotas_partidos_hoy.csv guardado: {len(df_part)} filas.")
 
-    pd.DataFrame(filas_props).to_csv('cuotas_jugadores_hoy.csv', index=False)
-    print(f" -> cuotas_jugadores_hoy.csv creado con {len(filas_props)} filas.")
+    df_prop = pd.DataFrame(filas_props)
+    df_prop.to_csv('cuotas_jugadores_hoy.csv', index=False)
+    print(f" -> cuotas_jugadores_hoy.csv guardado: {len(df_prop)} filas.")
 
 if __name__ == "__main__":
     descargar_datos_espn()
-    descargar_cuotas_bet365()
+    descargar_cuotas()
     with open('ultima_actualizacion.txt', 'w') as f:
         f.write(f"Actualizado el: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} UTC")
-    print("Proceso terminado con éxito.")
+    print("Proceso terminado.")
